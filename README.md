@@ -12,6 +12,8 @@ short window in a worker thread rather than using a stateful decoder.
 The streaming ASR endpointing code and TEN VAD are ported from Alina_Service.
 On Linux, TEN VAD requires `libc++1`; the bundled Dockerfiles install it.
 
+Docs ([en](https://v3rt3p.github.io/en/services/quasistreaming-gigam.html)/[ru](https://v3rt3p.github.io/ru/services/quasistreaming-gigam.html))
+
 ## Models
 
 GigaAM downloads `v3_e2e_rnnt` on first startup. Set
