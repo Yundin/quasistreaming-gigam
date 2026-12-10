@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import time
 import uuid
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
@@ -29,6 +30,7 @@ class StreamingAsrConfig:
     eou_silence_ms: int = 800
     min_utterance_ms: int = 1500
     max_utterance_ms: int = 8_000
+    no_speech_timeout_ms: int = 3_000
     speech_pad_ms: int = 200
     partial_results: bool = True
     partial_interval_ms: int = 1000
@@ -68,6 +70,7 @@ class StreamingAsrConfig:
                 "VAD_BATCH_DURATION_SECONDS",
                 8_000,
             ),
+            no_speech_timeout_ms=_int_env("ASR_STREAM_NO_SPEECH_TIMEOUT_MS", "3000"),
             speech_pad_ms=_int_env("ASR_STREAM_SPEECH_PAD_MS", "200"),
             partial_results=_bool_env("ASR_STREAM_PARTIAL_RESULTS", True),
             partial_interval_ms=_int_env("ASR_STREAM_PARTIAL_INTERVAL_MS", "1000"),
@@ -112,6 +115,10 @@ class StreamingAsrSession:
             speech_pad_ms=config.speech_pad_ms,
         )
         self.phrase_id = uuid.uuid4().hex
+        # specs/always-listen D1: wall-clock метка последней речевой активности
+        # (рост накопленного voiced-аудио); init = момент создания сессии —
+        # покрывает случай «речи не было вообще»
+        self.last_voice_activity_monotonic = time.monotonic()
         self.last_partial_samples = 0
         self.transcripts_sent = 0
         self.speech_started = False
@@ -125,7 +132,11 @@ class StreamingAsrSession:
         chunk = pcm16.astype(np.int16, copy=False)
         self.full_audio_chunks.append(chunk.copy())
         self.vad.add_audio(chunk.tobytes())
+        duration_before = self.vad.get_duration_seconds()
         self.vad.process_available_audio(is_final=False)
+        if self.vad.get_duration_seconds() > duration_before:
+            # появился/рос voice-сегмент — таймер тишины перезапущен (D1)
+            self.last_voice_activity_monotonic = time.monotonic()
         return await self._events_after_vad_update(is_final_flush=False)
 
     async def finish(self) -> list[dict]:
@@ -176,7 +187,21 @@ class StreamingAsrSession:
     ) -> list[dict]:
         events: list[dict] = []
         audio = self.vad.get_accumulated_audio()
-        if audio.size == 0:
+
+        duration_ms = int(round(self.vad.get_duration_seconds() * 1000))
+        # specs/always-listen D1-D3: EOU «N мс без новой речевой активности».
+        # Живёт только в нише «речь была, но её меньше min_utterance_ms»
+        # (гейт D3) — при длительной речи действуют eou_silence/max_utterance.
+        # Считается ДО раннего return по пустому аудио: главный сценарий —
+        # «речи не было вообще» (accumulated пуст, таймер стрелять обязан).
+        no_speech_timeout = (
+            not is_final_flush
+            and self.config.no_speech_timeout_ms > 0
+            and duration_ms < self.config.min_utterance_ms
+            and (time.monotonic() - self.last_voice_activity_monotonic) * 1000
+            >= self.config.no_speech_timeout_ms
+        )
+        if audio.size == 0 and not no_speech_timeout:
             return events
 
         if self.config.emit_vad_events and not self.speech_started:
@@ -190,18 +215,19 @@ class StreamingAsrSession:
                 }
             )
 
-        duration_ms = int(round(self.vad.get_duration_seconds() * 1000))
         silence_boundary = (
             self.vad.has_recent_silence_gap(self.config.eou_silence_ms)
             and duration_ms >= self.config.min_utterance_ms
         )
         max_reached = duration_ms >= self.config.max_utterance_ms
-        if is_final_flush or silence_boundary or max_reached:
+        if is_final_flush or silence_boundary or max_reached or no_speech_timeout:
             reason = (
                 final_reason
                 if is_final_flush
                 else "max_utterance"
                 if max_reached
+                else "no_speech"
+                if no_speech_timeout
                 else "eou_silence"
             )
             if self.config.emit_vad_events:
@@ -215,6 +241,25 @@ class StreamingAsrSession:
                         "reason": reason,
                     }
                 )
+            if audio.size == 0:
+                # Сюда попадаем только через no_speech_timeout (иначе
+                # ранний return выше) — речи не было вообще, транскрибировать
+                # нечего (recognize_audio вернул бы []). Emit'им пустой финал
+                # синтетически, иначе граница не дойдёт до клиента (D1/D4).
+                event = _transcript_event(
+                    text="",
+                    start_s=0.0,
+                    end_s=duration_ms / 1000.0,
+                    is_final=True,
+                    phrase_id=self.phrase_id,
+                )
+                event["result_type"] = "final"
+                event["eou"] = True
+                event["reason"] = reason
+                events.append(event)
+                self.transcripts_sent += 1
+                self._reset_utterance()
+                return events
             events.extend(
                 await self._decode_audio(
                     audio,
