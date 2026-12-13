@@ -15,6 +15,7 @@ import soundfile as sf
 import websockets
 from websockets.exceptions import ConnectionClosed
 
+from asr_core.config import LOG_LEVEL
 from asr_core.streaming_asr import StreamingAsrConfig, StreamingAsrSession
 from gigaam_backend import GigaAMBackend
 
@@ -40,11 +41,15 @@ sentry_sdk.init(
 
 LOG_PATH = os.environ.get("LOG_PATH")
 
+# LOG_LEVEL из asr_core.config (дефолт INFO; DEBUG возвращает VAD-internal'ы).
 logging.basicConfig(
-    level=logging.INFO,
+    level=LOG_LEVEL,
     format="%(asctime)s %(levelname)s %(message)s",
     datefmt="%Y-%m-%d %H:%M:%S",
 )
+# Лайфцикл WS-коннектов библиотеки websockets ("connection open"/"closed") —
+# шум на каждую сессию слушания; ошибки библиотеки (WARNING+) остаются.
+logging.getLogger("websockets").setLevel(logging.WARNING)
 
 base_sample_rate = 16000
 

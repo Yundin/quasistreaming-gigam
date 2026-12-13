@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 import time
 import uuid
@@ -507,6 +508,7 @@ class SeparatedStreamingAsrSession:
                 )
             fw_log(
                 "sepformer_first_vad_end",
+                level=logging.DEBUG,
                 session_id=self.session_id,
                 first_ended_channel=first_ended + 1,
             )

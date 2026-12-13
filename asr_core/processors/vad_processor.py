@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import platform
 from ctypes import CDLL
@@ -36,7 +37,7 @@ class TenVAD:
     def initialize(cls, sample_rate: int = 48000) -> None:
         """Load TEN VAD's native binding and validate the configured sample rate."""
         try:
-            fw_log("vad_init_start", sample_rate=sample_rate)
+            fw_log("vad_init_start", sample_rate=sample_rate, level=logging.DEBUG)
             if sample_rate <= 0:
                 raise ValueError("VAD sample rate must be positive")
             if cls.detector_class is None:
@@ -56,13 +57,14 @@ class TenVAD:
             cls.sample_rate = sample_rate
             fw_log(
                 "vad_init_success",
+                level=logging.DEBUG,
                 engine="ten_vad",
                 sample_rate=sample_rate,
                 inference_sample_rate=TEN_VAD_SAMPLE_RATE,
                 hop_size=TEN_VAD_HOP_SIZE,
             )
         except Exception as e:
-            fw_log("vad_init_error", error=str(e))
+            fw_log("vad_init_error", level=logging.WARNING, error=str(e))
             raise
 
     @classmethod
@@ -159,6 +161,7 @@ class TenVAD:
 
             fw_log(
                 "vad_detection",
+                level=logging.DEBUG,
                 engine="ten_vad",
                 audio_samples=len(audio_pcm16),
                 segments_detected=len(segments),
@@ -173,7 +176,7 @@ class TenVAD:
             return segments
 
         except Exception as e:
-            fw_log("vad_detection_error", error=str(e))
+            fw_log("vad_detection_error", level=logging.WARNING, error=str(e))
             # If VAD fails, return the entire audio as one segment
             if return_seconds:
                 return [(0.0, len(audio_pcm16) / cls.sample_rate)]
@@ -229,7 +232,7 @@ class TenVAD:
                 )
 
         if not segments:
-            fw_log("vad_no_segments_detected", audio_samples=len(audio_pcm16))
+            fw_log("vad_no_segments_detected", level=logging.DEBUG, audio_samples=len(audio_pcm16))
             return []
 
         # Merge segments if requested
@@ -255,6 +258,7 @@ class TenVAD:
 
             fw_log(
                 "vad_segments_merged",
+                level=logging.DEBUG,
                 original_count=original_count,
                 merged_count=len(merged),
                 max_gap_ms=max_gap_ms,
@@ -281,6 +285,7 @@ class TenVAD:
 
         fw_log(
             "vad_segments_extracted",
+            level=logging.DEBUG,
             segments_count=len(voice_segments),
             total_audio_samples=len(audio_pcm16),
             voiced_samples=sum(
@@ -417,6 +422,7 @@ class StreamingVADBuffer:
 
         fw_log(
             "streaming_vad_buffer_init",
+            level=logging.DEBUG,
             sample_rate=sample_rate,
             threshold=threshold,
             chunk_size_ms=chunk_size_ms,
@@ -526,6 +532,7 @@ class StreamingVADBuffer:
         if len(new_voice_audio) > 0:
             fw_log(
                 "streaming_vad_processed",
+                level=logging.DEBUG,
                 processed_samples=samples_to_process,
                 voice_segments=len(voice_segments),
                 new_voice_samples=len(new_voice_audio) // 2,
@@ -567,6 +574,7 @@ class StreamingVADBuffer:
 
         fw_log(
             "vad_accumulated_audio_cleared",
+            level=logging.DEBUG,
             message="Cleared accumulated audio after batch processing",
         )
 
