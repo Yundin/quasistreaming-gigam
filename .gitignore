@@ -13,3 +13,4 @@ tokens.txt
 # Logs
 *.wav
 logs/
+.venv-test/

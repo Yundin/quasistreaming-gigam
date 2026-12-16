@@ -26,6 +26,7 @@ VAD_THRESHOLD = float(os.environ.get("VAD_THRESHOLD", "0.3"))
 VAD_MIN_SILENCE_DURATION = float(os.environ.get("VAD_MIN_SILENCE_DURATION", "0.8"))
 VAD_MIN_SPEECH_DURATION = float(os.environ.get("VAD_MIN_SPEECH_DURATION", "1.5"))
 VAD_MAX_SPEECH_DURATION = float(os.environ.get("VAD_MAX_SPEECH_DURATION", "8"))
+NO_SPEECH_TIMEOUT_MS = float(os.environ.get("ASR_STREAM_NO_SPEECH_TIMEOUT_MS", "3000"))
 ASR_STREAMING_MODE = os.environ.get("ASR_STREAMING_MODE", "streaming")
 
 SENTRY_DSN = os.environ.get("SENTRY_DSN", "https://example@o0.ingest.sentry.io/0")
@@ -65,6 +66,7 @@ def create_streaming_config(sample_rate: int) -> StreamingAsrConfig:
         eou_silence_ms=int(VAD_MIN_SILENCE_DURATION * 1000),
         min_utterance_ms=int(VAD_MIN_SPEECH_DURATION * 1000),
         max_utterance_ms=int(VAD_MAX_SPEECH_DURATION * 1000),
+        no_speech_timeout_ms=int(NO_SPEECH_TIMEOUT_MS),
         speech_pad_ms=int(os.environ.get("ASR_STREAM_SPEECH_PAD_MS", "200")),
         partial_results=os.environ.get("ASR_STREAM_PARTIAL_RESULTS", "true").lower()
         not in {"0", "false", "no", "off"},
@@ -186,14 +188,17 @@ async def send_transcript_events(
         if event.get("type") != "transcript":
             continue
         text = str(event.get("text") or "").strip()
-        if not text:
-            continue
         is_final = bool(event.get("is_final") or event.get("final") or event.get("eou"))
-        logging.info(
-            "%s recognized text: '%s'",
-            "final" if is_final else "partial",
-            text,
-        )
+        if not text and not is_final:
+            continue
+        if not text:
+            logging.info("final (no speech, reason=%s)", event.get("reason"))
+        else:
+            logging.info(
+                "%s recognized text: '%s'",
+                "final" if is_final else "partial",
+                text,
+            )
         try:
             await websocket.send(
                 json.dumps(
