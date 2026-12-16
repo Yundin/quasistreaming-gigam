@@ -38,11 +38,7 @@ sentry_sdk.init(
 
 LOG_PATH = os.environ.get("LOG_PATH")
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)s %(message)s",
-    datefmt="%Y-%m-%d %H:%M:%S",
-)
+logging.getLogger("websockets").setLevel(logging.WARNING)
 
 base_sample_rate = 16000
 
